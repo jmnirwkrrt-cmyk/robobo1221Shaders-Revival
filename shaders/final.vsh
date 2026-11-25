@@ -1,12 +1,10 @@
 #version 120
-#define program_final
-#define VERTEX
 
-varying vec2 texcoord;
+varying vec4 texcoord;
 
-#include "/lib/utilities.glsl"
+void main(){
 
-void main() {
 	gl_Position = ftransform();
-	texcoord = gl_MultiTexCoord0.xy;
+	texcoord = gl_MultiTexCoord0;
+
 }

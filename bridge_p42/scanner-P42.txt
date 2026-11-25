@@ -1,0 +1,13 @@
+[RevivalBridge] scan cell: java.lang.reflect.InvocationTargetException
+java.lang.reflect.InvocationTargetException
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:118)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at org.robobo.bridge.Reflect.call(Reflect.java:20)
+	at org.robobo.bridge.WorldData.tick(WorldData.java:50)
+	at org.robobo.bridge.TestWorldScanner.main(TestWorldScanner.java:21)
+Caused by: java.lang.IllegalStateException: deliberately broken mod block
+	at org.robobo.bridge.TestWorldScanner$State.isOpaqueCube(TestWorldScanner.java:10)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+	... 4 more
+[RevivalBridge] first voxel snapshot ready; emitters=1
+PASS: actual scanner publishes lights and glass through broken-cell exceptions, two complete refreshes

@@ -1,52 +1,48 @@
 #version 120
-#define program_shadow
-#define FRAGMENT
+#include "lib/util/fastMath.glsl"
 
-varying vec2 texcoord;
+varying vec4 texcoord;
 varying vec4 color;
 
-flat varying mat3 tbn;
+varying vec4 lmcoord;
 
-varying vec2 lightmaps;
+varying float iswater;
+varying float translucentBlocks;
 
-flat varying float material;
-flat varying vec3 normals;
-
-varying vec3 worldPosition;
+varying vec3 worldpos;
+varying vec3 normal;
 
 uniform sampler2D tex;
-//uniform sampler2D noisetex;
+uniform sampler2D noisetex;
 
-//uniform vec3 cameraPosition;
-//uniform float frameTimeCounter;
+uniform mat4 gbufferModelViewInverse;
 
-#include "/lib/utilities.glsl"
-//#include "/lib/fragment/waterWaves.glsl"
+uniform float frameTimeCounter;
 
-/* DRAWBUFFERS:01 */
-void main()
-{
-	//if(!gl_FrontFacing) discard;
+#include "lib/util/noise.glsl"
+#include "lib/displacement/normalDisplacement/waterBump.glsl"
+#include "lib/options/options.glsl"
 
-	vec4 albedo = texture2D(tex, texcoord) * color;
+#if defined PROJECTED_CAUSTICS && defined WATER_CAUSTICS
+	#include "lib/fragment/caustics.glsl"
+#endif
 
-	if (albedo.a == 0.0) discard;
+void main() {
+
+	vec4 fragcolor = texture2D(tex,texcoord.xy) * color;
+	     fragcolor.rgb = mix(fragcolor.rgb, vec3(1.0), iswater);
 	
-	bool isWater = material == 8 || material == 9;
-
-	vec3 normal = vec3(0.0, 0.0, 1.0);
-	albedo = isWater ? vec4(1.0, 1.0, 1.0, 0.0) : albedo;
+	#if defined PROJECTED_CAUSTICS && defined WATER_CAUSTICS
+		vec3 caustics = waterCaustics(worldpos);
 	
-	/*if (isWater) {
-		vec3 waveCoord = worldPosition + cameraPosition;
-			
-		normal = calculateWaveNormals(waveCoord);
-	}*/
-
-	#ifdef WHITE_WORLD
-		albedo.rgb = vec3(1.0);
+		fragcolor.rgb = mix(fragcolor.rgb, caustics, iswater);
 	#endif
 
-	gl_FragData[0] = vec4(albedo.rgb * (albedo.a < 1.0 ? (1.0 - albedo.a) : 1.0), lightmaps.y * 0.5 + 0.5);
-	gl_FragData[1] = vec4((tbn * normal) * 0.5 + 0.5, float(isWater) * 0.5 + 0.5);
+	fragcolor.rgb *= mix(1.0, fragcolor.a, translucentBlocks);
+	fragcolor.rgb = mix(fragcolor.rgb, vec3(0.0), smoothstep(0.99, 1.0, fragcolor.a) * translucentBlocks);
+	
+/* DRAWBUFFERS:01 */	
+
+	gl_FragData[0] = vec4(fragcolor.rgb * 0.1, fragcolor.a);
+	gl_FragData[1] = vec4(normal * 0.5 + 0.5, lmcoord.y * 0.8 + 0.2);
 }

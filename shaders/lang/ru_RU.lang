@@ -1,0 +1,144 @@
+# Robobo Revival P02
+screen.Revival=Возрождение P02
+option.REVIVAL_CAVE_LIGHT_FIX=Темные пещеры
+option.REVIVAL_CAVE_FLOOR=Фоновый свет пещер
+option.REVIVAL_AURORA=Северное сияние
+option.REVIVAL_AURORA_INTENSITY=Яркость сияния
+option.REVIVAL_AR2_TEXTURED_SKY=Слой неба AR2 (эксперимент)
+option.REVIVAL_AR2_TEXTURED_SKY.comment=Тестовый захват текстурных объектов неба. Возможны двойное Солнце и Луна.
+
+# Robobo Revival P03
+screen.RevivalAR2=Совместимость с Advanced Rocketry
+option.REVIVAL_AURORA_CONDITION=Условия северного сияния
+value.REVIVAL_AURORA_CONDITION.0=Каждую ночь
+value.REVIVAL_AURORA_CONDITION.1=Только в зимних биомах
+value.REVIVAL_AURORA_CONDITION.2=Только в полнолуние
+value.REVIVAL_AURORA_CONDITION.3=Зимний биом И полнолуние
+value.REVIVAL_AURORA_CONDITION.4=Зимний биом ИЛИ полнолуние
+option.REVIVAL_AR2_SKY_VECTOR_FIX=Нормализация направления неба
+option.REVIVAL_AR2_SKY_DEPTH_FIX=Исправление глубины неба
+option.REVIVAL_AR2_TEXTURED_SKY=Текстуры неба (эксперимент)
+
+# Robobo Revival P04
+screen.Revival=Возрождение P04
+screen.RevivalAR2=Advanced Rocketry / Небо
+screen.RevivalRP=Карты материалов
+option.REVIVAL_AR2_SYNC_SUN=Солнце по направлению теней
+option.REVIVAL_SKY_SAFE_MATH=Защита цвета неба (зенит)
+option.REVIVAL_SUN_RESTORE=Солнце robobo
+option.REVIVAL_SUN_BRIGHTNESS=Яркость солнечного диска
+option.REVIVAL_NORMAL_FORMAT=Формат карт нормалей
+value.REVIVAL_NORMAL_FORMAT.0=Старый RGB
+value.REVIVAL_NORMAL_FORMAT.1=LabPBR
+value.REVIVAL_NORMAL_FORMAT.2=Отключить
+option.REVIVAL_NORMAL_STRENGTH=Сила рельефа
+option.REVIVAL_NORMAL_Y_FLIP=Инвертировать зеленый (Y)
+option.REVIVAL_SPECULAR_SCALE=Сила отражений ресурспака
+option.REVIVAL_AR2_TEXTURED_SKY.comment=Ненадежный старый захват неба. Рекомендуется выключить: возможны мерцания.
+
+# Revival P05
+screen.Revival=Возрождение P05
+option.REVIVAL_SPECULAR_FORMAT=Формат карт отражений
+value.REVIVAL_SPECULAR_FORMAT.0=Старый PBR / SEUS
+value.REVIVAL_SPECULAR_FORMAT.1=LabPBR 1.3
+value.REVIVAL_SPECULAR_FORMAT.2=Откл. отражения пакета
+option.REVIVAL_SPECULAR_SCALE=Интенсивность PBR отражений
+option.REVIVAL_PBR_REFLECTION_SHARPNESS=Избирательность гладкости
+option.REVIVAL_PBR_ROUGH_BLUR=Размытие шероховатых отражений
+option.REVIVAL_PBR_DIELECTRIC_F0=Отражение OldPBR
+option.REVIVAL_PBR_METAL_REFLECTIONS=Сила отражений металлов
+option.REVIVAL_ZENITH_HAZE_FIX=Уменьшить дымку в зените
+option.REVIVAL_ZENITH_HAZE_MULT=Остаток дымки в зените
+option.REVIVAL_2D_CLOUD_COVER_LIMIT=Плотность 2D-облаков
+
+# P07
+screen.Revival=Возрождение P07
+option.REVIVAL_AR2_SKY_RAY_MODE=Небо AR2: 0=глубина (P06), 1=луч от матрицы камеры (P07)
+option.REVIVAL_MATTE_SOILS=Матовые грунт и песок
+
+option.REVIVAL_ATMOSPHERE_UP_MODE=AR2: масштаб вертикали атмосферы
+value.REVIVAL_ATMOSPHERE_UP_MODE.0=Нормализованная (P07)
+value.REVIVAL_ATMOSPHERE_UP_MODE.1=Сохранить масштаб OptiFine (P08)
+
+# P09 labels
+screen.RevivalVision=Ночное зрение / ПНВ
+screen.RevivalParticles=Частицы / дым
+screen.RevivalSky=Небо / атмосфера
+option.REVIVAL_NIGHT_VISION_MODE=Режим ночного зрения
+option.REVIVAL_NIGHT_VISION_STRENGTH=Яркость ночного зрения
+option.REVIVAL_PARTICLE_FIX=Сохранять цвет частиц
+option.REVIVAL_PARTICLE_BRIGHTNESS=Яркость частиц
+option.REVIVAL_PARTICLE_OPACITY=Плотность частиц
+option.REVIVAL_SKY_MODE=Режим неба (0/1/2/3)
+option.REVIVAL_SKY_TINT_STRENGTH=Влияние цвета неба мира
+
+value.REVIVAL_NIGHT_VISION_MODE.0=Отключено
+value.REVIVAL_NIGHT_VISION_MODE.1=Эффект зелья
+value.REVIVAL_NIGHT_VISION_MODE.2=Принудительно (ПНВ)
+value.REVIVAL_SKY_MODE.0=Robobo (оригинал)
+value.REVIVAL_SKY_MODE.1=Robobo + цвет мира
+value.REVIVAL_SKY_MODE.2=Цвет неба мира
+value.REVIVAL_SKY_MODE.3=Без атмосферы
+
+screen.Revival=Возрождение P09
+
+# P10
+option.REVIVAL_SKY_MODE=Режим неба (4 = автоматически)
+option.REVIVAL_AR2_COHERENT_SKY=Единая система координат неба AR2
+value.REVIVAL_SKY_MODE.4=Авто: Верхний мир 1, остальные 2
+
+# P11 диагностика и восстановление неба
+option.REVIVAL_SKY_RAY_METHOD=Луч неба: 1 без глубины (P11), 0 старый
+value.REVIVAL_SKY_RAY_METHOD.0=Из обратной проекции (P10)
+value.REVIVAL_SKY_RAY_METHOD.1=Из параметров проекции (P11)
+option.REVIVAL_DIMENSION_DEBUG=Показать выбранный режим world0 (зелёный/красный)
+option.REVIVAL_SUN_SOURCE=Направление Солнца: 0 OptiFine, 1 тени, 2 время, 3 авто
+option.REVIVAL_SUN_DEPTH_THRESHOLD=Порог глубины для солнечного диска
+
+# Revival P12
+option.REVIVAL_SKY_TIME_STABLE=Стабильное время суток (не зависит от поворота камеры)
+option.REVIVAL_SKY_DEPTH_DEBUG=Диагностика глубины и небесных лучей
+option.REVIVAL_SUN_SOURCE=Источник положения Солнца (4 - проверка по времени)
+value.REVIVAL_SKY_DEPTH_DEBUG.0=Отключено
+value.REVIVAL_SKY_DEPTH_DEBUG.1=Маска глубины: красный поверхность, зелёный небо
+value.REVIVAL_SKY_DEPTH_DEBUG.2=Направления: горизонт/Солнце/время
+option.REVIVAL_SKY_MODE=Режим неба (4 - автоматический)
+
+# Revival P15
+option.REVIVAL_CLOUD_SLAB_CULL=Оптимизация объёмных облаков (без снижения числа шагов в облаке)
+
+# Revival P20 weather scenarios and split cloud layers
+screen.RevivalWeather=Погода и радуга — P20
+option.REVIVAL_WEATHER_PROFILE=Погодный шаблон
+value.REVIVAL_WEATHER_PROFILE.0=Автоматическая смена
+value.REVIVAL_WEATHER_PROFILE.1=Безоблачно
+value.REVIVAL_WEATHER_PROFILE.2=Почти ясно
+value.REVIVAL_WEATHER_PROFILE.3=Переменная облачность
+value.REVIVAL_WEATHER_PROFILE.4=Облачно с прояснениями
+value.REVIVAL_WEATHER_PROFILE.5=Пасмурно
+value.REVIVAL_WEATHER_PROFILE.6=Дождливое небо (визуально)
+option.REVIVAL_WEATHER_VARIATION=Отклонения внутри шаблона
+option.REVIVAL_UPPER_CLOUD_LAYER=Верхний ярус облаков
+option.REVIVAL_CLOUD_UPPER_OFFSET=Высота верхнего яруса
+option.REVIVAL_CLOUD_UPPER_COVERAGE=Облачность верхнего яруса
+option.REVIVAL_CLOUD_MAX_DISTANCE=Дальность облаков
+option.REVIVAL_RAINBOW_MAX_SUN_ELEVATION=Положение дуги над горизонтом
+option.REVIVAL_COLORED_HANDLIGHT=Цвет ручных источников (не от блоков)
+option.REVIVAL_COLORED_HANDLIGHT_STRENGTH=Замена тёплого света на RGB
+
+screen.RevivalBridge=Forge-мост
+screen.RevivalExtra=Дополнительные эффекты
+option.REVIVAL_FORGE_BRIDGE=Forge-мост
+option.REVIVAL_BRIDGE_DEBUG=Диагностика моста
+option.REVIVAL_EP_DARK_DESAT=Обесцвечивание в темноте
+option.REVIVAL_EP_STAR_TWINKLE=Мерцание звёзд
+option.REVIVAL_EP_AURORA_PALETTE=Палитра полярного сияния
+
+screen.RevivalMagic=Порталы, маяки и Энд
+option.REVIVAL_PORTAL_EFFECTS=Вихри порталов
+option.REVIVAL_BEACON_FLAMES=Пламя лучей маяков
+option.REVIVAL_END_STAR_FLAMES=Пылающие звёзды Энда
+option.REVIVAL_END_EFFECTS=Туманность и ленты Энда
+option.REVIVAL_CIRRUS_HEIGHT=Высота перистых облаков
+option.REVIVAL_CIRRUS_STRENGTH=Плотность перистых облаков
+value.REVIVAL_BRIDGE_DEBUG.4=Прямой RGB-свет
