@@ -1,0 +1,19 @@
+#version 120
+#define REVIVAL_WORLD0
+#include "/lib/options/options.glsl"
+varying vec2 revivalSkyUV;
+varying vec4 revivalSkyTint;
+uniform sampler2D texture;
+/* DRAWBUFFERS:04 */
+void main() {
+#ifdef REVIVAL_AR2_TEXTURED_SKY
+    vec4 texel = texture2D(texture, revivalSkyUV) * revivalSkyTint;
+    if (texel.a <= 0.025) discard;
+    gl_FragData[0] = texel;
+    // Store a non-world sky mark in gaux1.a for composite1.
+    gl_FragData[1] = vec4(0.0, 0.0, 0.0, 0.5);
+#else
+    // Avoid a second, flickering sky layer in the g-buffer.
+    discard;
+#endif
+}

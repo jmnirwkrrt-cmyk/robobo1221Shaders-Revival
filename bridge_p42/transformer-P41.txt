@@ -1,0 +1,14 @@
+[RevivalBridge] hooks=17 in zmaster587.advancedRocketry.client.render.planet.RenderAsteroidSky
+zmaster587.advancedRocketry.client.render.planet.RenderAsteroidSky: capture=7, clear=1
+[RevivalBridge] hooks=34 in zmaster587.advancedRocketry.client.render.planet.RenderPlanetarySky
+zmaster587.advancedRocketry.client.render.planet.RenderPlanetarySky: capture=25, clear=2
+[RevivalBridge] hooks=11 in zmaster587.advancedRocketry.client.render.planet.RenderSpaceSky
+zmaster587.advancedRocketry.client.render.planet.RenderSpaceSky: capture=10, clear=1
+[RevivalBridge] hooks=23 in zmaster587.advancedRocketry.client.render.planet.RenderSpaceTravelSky
+zmaster587.advancedRocketry.client.render.planet.RenderSpaceTravelSky: capture=18, clear=2
+[RevivalBridge] hooks=4 in net.optifine.shaders.Shaders
+[RevivalBridge] hooks=7 in net.optifine.shaders.Shaders
+Verified real G5: net/optifine/shaders/Shaders.class
+[RevivalBridge] hooks=2 in optifine.OptiFineClassTransformer
+Verified real G5: optifine/OptiFineClassTransformer.class
+PASS: actual AR bytecode verifier; OptiFine synthetic seams (not a game launch)

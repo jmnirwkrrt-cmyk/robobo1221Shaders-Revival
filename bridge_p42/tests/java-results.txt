@@ -1,0 +1,45 @@
+PASS 128-cube flood: corner transport, opaque wall, spectral glass
+PASS: state-specific yellow/white, warm torch, mushroom, redstone
+[RevivalBridge] scan cell: java.lang.reflect.InvocationTargetException
+java.lang.reflect.InvocationTargetException
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:118)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at org.robobo.bridge.Reflect.call(Reflect.java:20)
+	at org.robobo.bridge.WorldData.tick(WorldData.java:57)
+	at org.robobo.bridge.TestWorldScanner.main(TestWorldScanner.java:21)
+Caused by: java.lang.IllegalStateException: deliberately broken mod block
+	at org.robobo.bridge.TestWorldScanner$State.isOpaqueCube(TestWorldScanner.java:10)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+	... 4 more
+[RevivalBridge] first voxel snapshot ready; emitters=1
+Scan ticks=90 loaded checks=764 time ms=138.776152
+PASS: actual scanner publishes lights and glass through broken-cell exceptions, two complete refreshes
+PASS 30 camera/limit cases; 200 repeated selections of 20000 lamps: old_ms=631.6638 cached_ms=0.005288
+PASS: foreign atmosphere, absent mods, running/stopped reactor adapters
+[RevivalBridge] first voxel snapshot ready; emitters=1
+PASS placement near existing lamp equals full flood; local work calls=4 including reference ms=64.79081
+PASS removal equals full flood; local work calls=2 including reference ms=41.465098
+PASS glass replacement equals full flood; local work calls=1 including reference ms=25.797048
+PASS rapid place/remove equals full flood; local work calls=4 including reference ms=49.966984
+PASS partial GPU upload packing, bounds, merged edits
+[RevivalBridge] hooks=1 in net.minecraft.world.World
+[RevivalBridge] hooks=1 in net.minecraft.world.World
+[RevivalBridge] hooks=1 in net.minecraft.client.multiplayer.WorldClient
+[RevivalBridge] hooks=1 in net.minecraft.client.multiplayer.WorldClient
+[RevivalBridge] hooks=2 in micdoodle8.mods.galacticraft.core.client.SkyProviderMoon
+[RevivalBridge] hooks=2 in micdoodle8.mods.galacticraft.planets.mars.client.SkyProviderMars
+[RevivalBridge] hooks=2 in cr0s.warpdrive.render.RenderSpaceSky
+[RevivalBridge] hooks=17 in zmaster587.advancedRocketry.client.render.planet.RenderAsteroidSky
+zmaster587.advancedRocketry.client.render.planet.RenderAsteroidSky: capture=7, clear=1
+[RevivalBridge] hooks=34 in zmaster587.advancedRocketry.client.render.planet.RenderPlanetarySky
+zmaster587.advancedRocketry.client.render.planet.RenderPlanetarySky: capture=25, clear=2
+[RevivalBridge] hooks=11 in zmaster587.advancedRocketry.client.render.planet.RenderSpaceSky
+zmaster587.advancedRocketry.client.render.planet.RenderSpaceSky: capture=10, clear=1
+[RevivalBridge] hooks=23 in zmaster587.advancedRocketry.client.render.planet.RenderSpaceTravelSky
+zmaster587.advancedRocketry.client.render.planet.RenderSpaceTravelSky: capture=18, clear=2
+[RevivalBridge] hooks=4 in net.optifine.shaders.Shaders
+[RevivalBridge] hooks=7 in net.optifine.shaders.Shaders
+Verified real G5: net/optifine/shaders/Shaders.class
+[RevivalBridge] hooks=2 in optifine.OptiFineClassTransformer
+Verified real G5: optifine/OptiFineClassTransformer.class
+PASS: actual AR bytecode verifier; OptiFine synthetic seams (not a game launch)

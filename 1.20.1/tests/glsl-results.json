@@ -1,0 +1,33 @@
+{
+  "driver": "4.5 (Compatibility Profile) Mesa 25.0.7-2+deb13u1",
+  "program_variants": 388,
+  "unique_programs": 85,
+  "standalone_sky_stages": 2,
+  "debug3_locations": {
+    "composite1.fsh": {
+      "revivalBridgeProtocolVersion": 40,
+      "revivalBridgeLightCount": 44,
+      "revivalBridgeSkyReady": 83
+    },
+    "world-1/composite1.fsh": {
+      "revivalBridgeProtocolVersion": -1,
+      "revivalBridgeLightCount": 18,
+      "revivalBridgeSkyReady": 21
+    },
+    "world-2/composite1.fsh": {
+      "revivalBridgeProtocolVersion": 40,
+      "revivalBridgeLightCount": 44,
+      "revivalBridgeSkyReady": 83
+    },
+    "world0/composite1.fsh": {
+      "revivalBridgeProtocolVersion": 40,
+      "revivalBridgeLightCount": 44,
+      "revivalBridgeSkyReady": 83
+    },
+    "world1/composite1.fsh": {
+      "revivalBridgeProtocolVersion": -1,
+      "revivalBridgeLightCount": 18,
+      "revivalBridgeSkyReady": 21
+    }
+  }
+}

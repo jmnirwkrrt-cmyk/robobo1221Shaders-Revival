@@ -88,6 +88,10 @@ public final class Hooks {
         }
     }
 
+    public static void blockChanged(Object world,Object pos) { try { PriorityLight.changed(world,pos); } catch(Throwable e) { Hooks.warn("priority light",e); } }
+
+    public static void beginForeignSky() { beginARSky(); if(NativeSky.active)++NativeSky.draws; }
+
     public static void beginARSky() {
         ++skyHookCalls;
         if (skyScope++ == 0 && Config.sky && !skyFailed) {
@@ -143,7 +147,10 @@ public final class Hooks {
     public static void beginFrame() {
         ++frameEpoch;
         NativeSky.end();
-        Hooks.tick();
+        if(PriorityLight.hasWork()){
+            try { if(WorldData.context()&&Config.lights)PriorityLight.frame();else PriorityLight.clear(); }
+            catch(Throwable e){Hooks.warn("realtime light",e);}
+        } else Hooks.tick();
         updateHeldLight();
         Celestial.beginFrame();
         skyScope = 0;
@@ -287,7 +294,7 @@ public final class Hooks {
                 }
                 enabled = true;
                 i(n,"revivalBridgeBlueHeld",blueHeld?1:0);
-                Hooks.f(n, "revivalBridgeProtocolVersion", 5.0f);
+                Hooks.f(n, "revivalBridgeProtocolVersion", 6.0f);
                 Hooks.f(n, "revivalBridgeAtmosphereTop", WorldData.atmosphereTop);
                 Hooks.i(n, "revivalBridgeDimension", WorldData.dimension);
                 Hooks.f(n, "revivalBridgeHumidity", WorldData.humidity);
@@ -326,7 +333,7 @@ public final class Hooks {
                         n3 = GL11.glGetInteger((int)3317);
                         GL11.glPixelStorei((int)3317, (int)1);
                         if(uploaded<0)GL12.glTexImage3D((int)32879, (int)0, (int)32856, (int)128, (int)128, (int)128, (int)0, (int)6408, (int)5121, (ByteBuffer)snapshot.voxels);
-                        else GL12.glTexSubImage3D(GL12.GL_TEXTURE_3D,0,0,0,0,128,128,128,GL11.GL_RGBA,GL11.GL_UNSIGNED_BYTE,snapshot.voxels);
+                        else VolumeUpload.sub(snapshot,snapshot.voxels);
                         GL11.glPixelStorei((int)3317, (int)n3);
                         uploaded = snapshot.generation;
                     }
@@ -342,10 +349,11 @@ public final class Hooks {
                         GL11.glTexParameteri(GL12.GL_TEXTURE_3D,GL11.GL_TEXTURE_WRAP_T,GL12.GL_CLAMP_TO_EDGE);
                         GL11.glTexParameteri(GL12.GL_TEXTURE_3D,GL12.GL_TEXTURE_WRAP_R,GL12.GL_CLAMP_TO_EDGE);
                         if(diffuseUploaded<0)GL12.glTexImage3D(GL12.GL_TEXTURE_3D,0,GL11.GL_RGBA8,128,128,128,0,GL11.GL_RGBA,GL11.GL_UNSIGNED_BYTE,snapshot.flood.rgb);
-                        else GL12.glTexSubImage3D(GL12.GL_TEXTURE_3D,0,0,0,0,128,128,128,GL11.GL_RGBA,GL11.GL_UNSIGNED_BYTE,snapshot.flood.rgb);
+                        else VolumeUpload.sub(snapshot,snapshot.flood.rgb);
                         diffuseUploaded=snapshot.generation;
                     }
                 }
+                if(snapshot!=null)VolumeUpload.finish(snapshot);
                 i(n,"revivalBridgeDiffuse",18);
                 checkGl("voxel texture");
                 Hooks.i(n, "revivalBridgeVoxels", 16);

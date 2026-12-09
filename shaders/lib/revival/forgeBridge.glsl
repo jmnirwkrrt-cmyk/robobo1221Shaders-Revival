@@ -101,19 +101,25 @@ vec4 revivalBridgeLighting(vec3 worldPoint, vec3 worldNormal, bool needed) {
         vec3 trans = trace.rgb;
         float energy = falloff * falloff * (0.25 + 0.75 * facing);
         total += revivalBridgeLightColors[i].rgb * trans * energy;
-        coverage += energy * trace.a;
+        coverage += energy * trace.a * max(revivalBridgeLightColors[i].r,max(revivalBridgeLightColors[i].g,revivalBridgeLightColors[i].b));
     }
     return vec4(total, coverage);
 }
 vec4 revivalBridgeLighting(vec3 p,vec3 n){return revivalBridgeLighting(p,n,true);}
 // Flood RGB describes block-light transport around corners; it changes colour,
 // never the vanilla lightmap's brightness or skylight.
-vec3 revivalBridgeDiffuseColor(vec3 p, vec3 normal){
-    if(revivalBridgeProtocolVersion<5.0 || revivalBridgeVolumeReady==0)return vec3(0.0);
+vec4 revivalBridgeDiffuseSample(vec3 p, vec3 normal){
+    if(revivalBridgeProtocolVersion<5.0 || revivalBridgeVolumeReady==0)return vec4(0.0);
     vec3 cell=(p+normal*0.6-revivalBridgeVolumeOrigin)/128.0;
-    if(any(lessThan(cell,vec3(0.0)))||any(greaterThanEqual(cell,vec3(1.0))))return vec3(0.0);
-    return texture3D(revivalBridgeDiffuse,cell).rgb;
+    if(any(lessThan(cell,vec3(0.0)))||any(greaterThanEqual(cell,vec3(1.0))))return vec4(0.0);
+    vec4 light=texture3D(revivalBridgeDiffuse,cell);
+    float peak=max(light.r,max(light.g,light.b));
+    // P43 stores remaining scalar light level (0..15) in alpha.
+    // Recover intrinsic source strength so dim accent lights remain subtle.
+    float strength=revivalBridgeProtocolVersion>=6.0?clamp(peak/max(light.a*17.0,.00001),0.0,1.0):1.0;
+    return vec4(light.rgb,strength);
 }
+vec3 revivalBridgeDiffuseColor(vec3 p,vec3 normal){return revivalBridgeDiffuseSample(p,normal).rgb;}
 // The isolated AR2 framebuffer contains the *objects*, not an opaque sky.
 // Its transparent pixels must preserve the atmospheric background of robobo.
 // NativeSky v4 already outputs linear HDR (bridgeSky.fsh applies gamma decode),

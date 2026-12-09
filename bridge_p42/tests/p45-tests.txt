@@ -1,0 +1,28 @@
+PASS 128-cube flood: corner transport, opaque wall, spectral glass
+PASS: state-specific yellow/white, warm torch, mushroom, redstone
+[RevivalBridge] scan cell: java.lang.reflect.InvocationTargetException
+java.lang.reflect.InvocationTargetException
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:118)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at org.robobo.bridge.Reflect.call(Reflect.java:20)
+	at org.robobo.bridge.WorldData.tick(WorldData.java:57)
+	at org.robobo.bridge.TestWorldScanner.main(TestWorldScanner.java:21)
+Caused by: java.lang.IllegalStateException: deliberately broken mod block
+	at org.robobo.bridge.TestWorldScanner$State.isOpaqueCube(TestWorldScanner.java:10)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+	... 4 more
+[RevivalBridge] first voxel snapshot ready; emitters=1
+Scan ticks=90 loaded checks=764 time ms=157.427385
+PASS: actual scanner publishes lights and glass through broken-cell exceptions, two complete refreshes
+PASS 30 camera/limit cases; 200 repeated selections of 20000 lamps: old_ms=651.186692 cached_ms=0.005508
+PASS: foreign atmosphere, absent mods, running/stopped reactor adapters
+[RevivalBridge] first voxel snapshot ready; emitters=1
+PASS placement near existing lamp equals full flood; local work calls=2 including reference ms=32.392798
+PASS removal equals full flood; local work calls=1 including reference ms=35.97924
+PASS glass replacement equals full flood; local work calls=1 including reference ms=21.692161
+PASS rapid place/remove equals full flood; local work calls=1 including reference ms=29.16035
+PASS partial GPU upload packing, bounds, merged edits
+PASS: 16 mixed-source/filter worlds match unoptimized P44 flood byte for byte
+[RevivalBridge] first voxel snapshot ready; emitters=0
+PASS: frame-driven placement/removal; first-frame=23/24 maxFrames=2 maxCallMs=10.092654 (synthetic fixture, not FPS)
+External AR2/OptiFine jars absent: skipped real bytecode test

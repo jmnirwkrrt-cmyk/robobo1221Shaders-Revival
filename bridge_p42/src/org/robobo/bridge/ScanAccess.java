@@ -4,6 +4,13 @@ import java.util.*;
 // Resolve scan hot-path methods once, without per-cell string lookup keys.
 final class ScanAccess {
  static ScanAccess current;
+ final byte[] loadedChunks=new byte[81];int chunkX,chunkZ;
+ void beginSlice(int x,int z){chunkX=x>>4;chunkZ=z>>4;Arrays.fill(loadedChunks,(byte)0);}
+ boolean loaded(int x,int z)throws Exception{int i=((z>>4)-chunkZ)*9+(x>>4)-chunkX;
+  if(i<0||i>=81)return loaded();
+  if(loadedChunks[i]==0)loadedChunks[i]=(byte)(loaded()?1:2);
+  return loadedChunks[i]==1;
+ }
  final Object world,pos;
  final Method setPos,isLoaded,getState;
  final Map<Class<?>,Method> blocks=new HashMap<Class<?>,Method>();

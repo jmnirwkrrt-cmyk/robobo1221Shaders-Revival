@@ -409,15 +409,16 @@ vec3 getShading(vec3 color){
 #ifdef REVIVAL_FORGE_BRIDGE
     vec4 bridgeLamp = revivalBridgeLighting(cameraPosition + worldPosition,
         normalize(mat3(gbufferModelViewInverse) * normal), emissive<0.5 && hand<0.5);
-    vec3 diffuseRGB = vec3(0.0);
-    if(emissive<0.5 && hand<0.5)diffuseRGB = revivalBridgeDiffuseColor(cameraPosition+worldPosition,
+    vec4 diffuseSample = vec4(0.0);
+    if(emissive<0.5 && hand<0.5)diffuseSample = revivalBridgeDiffuseSample(cameraPosition+worldPosition,
         normalize(mat3(gbufferModelViewInverse)*normal));
+    vec3 diffuseRGB=diffuseSample.rgb;
     float diffusePeak=max(diffuseRGB.r,max(diffuseRGB.g,diffuseRGB.b));
     if(diffusePeak>0.001 && emissive<0.5 && hand<0.5){
         float blockLM=getEmissiveLightmap(aux,true);
         vec3 oldBlock=blockLM*mix(emissiveLightColor,vec3(1.0),blockLM*0.05);
         emissiveLightmap=max(emissiveLightmap-oldBlock,vec3(0.0))+
-            diffuseRGB/diffusePeak*dot(oldBlock,vec3(.2126,.7152,.0722));
+            mix(oldBlock,diffuseRGB/diffusePeak*dot(oldBlock,vec3(.2126,.7152,.0722)),diffuseSample.a);
     }
     // P37: replace the *chromaticity* of vanilla block light, not merely add
     // a second coloured halo to a warm lightmap. The original luminance stays

@@ -1,0 +1,3614 @@
+--- P39/shaders/composite1.fsh
++++ P40/shaders/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/composite1.vsh
++++ P40/shaders/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/composite2.vsh
++++ P40/shaders/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/lib/fragment/sky/calcStars.glsl
++++ P40/shaders/lib/fragment/sky/calcStars.glsl
+@@ -14,6 +14,15 @@
+ 			float moondisk = smoothstep(moonAngularDiameterCos,moonAngularDiameterCos+0.001,cosViewSunAngle);
+ 
+ 			float cosT = max(dot(uVec,upVec),0.0);
++            float starVisibility = time[1].y;
++            float starWeather = 1.0-rainStrength;
++#ifdef REVIVAL_FORGE_BRIDGE
++            if(revivalBridgeAtmosphereValid==1 && revivalBridgeProtocolVersion>=2.0){
++                float scattering = revivalAtmosphereOpticalWeight(revivalBridgeAir(), cosT);
++                starVisibility = max(starVisibility,1.0-scattering);
++                starWeather = mix(1.0,starWeather,smoothstep(0.3,0.9,revivalBridgeAir()));
++            }
++#endif
+ 
+             if (tPos.y <= 0.001) return color;
+             vec3 starCoord = tPos * (50.0 / max(tPos.y, 0.001));
+@@ -47,12 +56,12 @@
+ 		
+ 			vec3 galaxy = galaxyMask * mix(vec3(1.0, 1.0, 2.0), vec3(100.0, 75.0, 50.0), pow3(galaxyMask0 * 0.75 + 0.25));
+ 				 galaxy = mix(galaxy, vec3(50.0), pow7(vec3(dot(galaxy * 0.14, vec3(0.33333))))) * 2.0 + 1.0;
+-				 galaxy *= time[1].y;
++				 galaxy *= starVisibility;
+ 
+-				return mix(color, mix(vec3(1.0), galaxy, transition_fading),(star * (2.0 * galaxy) + (galaxy * 0.001) * transition_fading) * cosT * time[1].y * (1.0 - rainStrength) * (1.0 - moondisk));
++				return mix(color, mix(vec3(1.0), galaxy, transition_fading),(star * (2.0 * galaxy) + (galaxy * 0.001) * transition_fading) * cosT * starVisibility * starWeather * (1.0 - moondisk));
+ 				
+ 			#else
+-				return mix(color, vec3(3.0),(star * 2.0) * (cosT * time[1].y) * ((1.0 - rainStrength) * (1.0 - moondisk)));
++				return mix(color, vec3(3.0),(star * 2.0) * (cosT * starVisibility) * (starWeather * (1.0 - moondisk)));
+ 			#endif
+ 		} else {
+ 			return color;
+--- P39/shaders/lib/fragment/sky/skyGradient.glsl
++++ P40/shaders/lib/fragment/sky/skyGradient.glsl
+@@ -21,7 +21,7 @@
+ 	float cosViewSunAngle = dot(normalize(fragpos.rgb), sunVec);
+ 	float sundisk = smoothstep(sunAngularDiameterCos, sunAngularDiameterCos + 0.0001, cosViewSunAngle);
+ 
+-	return 15000.0 * sundisk * revivalSunVisibility * revivalSunDayFraction(worldTime) * K;
++	return 15000.0 * sundisk * revivalSunVisibility * smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec))) * K;
+ 
+ }
+ 
+@@ -32,7 +32,7 @@
+ 	float cosViewSunAngle = dot(fragpos.rgb, moonVec);
+ 	float moondisk = smoothstep(moonAngularDiameterCos, moonAngularDiameterCos + 0.001, cosViewSunAngle);
+ 
+-	return clamp(4.0 * moondisk, 0.0, 15.0) * revivalSunVisibility * (1.0 - revivalSunDayFraction(worldTime));
++	return clamp(4.0 * moondisk, 0.0, 15.0) * revivalSunVisibility * smoothstep(-0.025, 0.005, dot(normalize(moonVec), normalize(upVec)));
+ 
+ }
+ 
+--- P39/shaders/lib/revival/forgeBridge.glsl
++++ P40/shaders/lib/revival/forgeBridge.glsl
+@@ -34,11 +34,11 @@
+ }
+ float revivalBridgeDenseLowClouds() {
+     return revivalBridgeProtocolVersion >= 3.0 && revivalBridgeAtmosphereValid == 1
+-        ? smoothstep(1.2, 1.9, revivalBridgeAir()) : 0.0;
++        ? smoothstep(1.2, 2.0, revivalBridgeAir()) : 0.0;
+ }
+ float revivalBridgeDenseHighClouds() {
+     return revivalBridgeProtocolVersion >= 3.0 && revivalBridgeAtmosphereValid == 1
+-        ? smoothstep(1.8, 2.6, revivalBridgeAir()) : 0.0;
++        ? smoothstep(1.8, 2.5, revivalBridgeAir()) : 0.0;
+ }
+ // Exact grid traversal: one spectral multiplication per crossed cell, not per sample.
+ // Solid cells block; unloaded cells block; surfaces are biased out of their own cell.
+@@ -116,15 +116,10 @@
+     // Captured planets continue to use their normal alpha at low altitude.
+     // This is an approximation: a single framebuffer cannot distinguish an
+     // opaque planet pixel from an opaque background after capture.
+-    if (REVIVAL_AR2_NATIVE_SKY_CAPTURE == 1 &&
+-        revivalBridgeProtocolVersion >= 4.0 &&
+-        revivalBridgeAtmosphereValid == 1 &&
+-        cameraAltitude >= REVIVAL_AR2_NATIVE_SKY_START) {
+-        float spaceReveal = smoothstep(REVIVAL_AR2_NATIVE_SKY_START,
+-                       max(REVIVAL_AR2_NATIVE_SKY_END, REVIVAL_AR2_NATIVE_SKY_START+1.0),
+-                       cameraAltitude);
+-        opacity *= spaceReveal;
+-        layer.rgb *= spaceReveal;
++    if (revivalBridgeAtmosphereValid == 1 && revivalBridgeAir() < 0.3) {
++        float reveal = 1.0 - smoothstep(0.0, 0.3, revivalBridgeAir());
++        opacity *= reveal;
++        layer.rgb *= reveal;
+     }
+     // NativeSky renders AR2 using its normal GL blending into a transparent
+     // RGBA16F framebuffer. In the common SRC_ALPHA/ONE_MINUS_SRC_ALPHA mode,
+@@ -155,15 +150,18 @@
+ }
+ float revivalBridgeCirrus(){return smoothstep(0.34,0.78,revivalBridgeAir());}
+ float revivalBridgeHaze(){return smoothstep(.3,1.0,revivalBridgeAir())*min(revivalBridgeAir(),3.0);}
++// P40: metadata remains eye-space. Add secondary bodies only; preserve the
++// existing shadowed solar term. A separate shadow camera is needed to shadow
++// an off-axis secondary star correctly, so never reuse the main map for it.
+ vec3 revivalBridgeBodyLighting(vec3 normalEye,vec3 shadowDir,vec3 shadow,mat3 cameraView){
+     vec3 light=vec3(0.0);
+     for(int i=0;i<8;i++){
+         if(i>=revivalBridgeBodyCount)break;
+-        vec3 dir=normalize(cameraView*revivalBridgeBodyDirection[i].xyz);
++        vec3 dir=normalize(revivalBridgeBodyDirection[i].xyz);
++        if(dot(dir,shadowDir)>0.98)continue;
+         float facing=max(dot(normalize(normalEye),dir),0.0);
+-        vec3 visibility=dot(dir,shadowDir)>.98?shadow:vec3(1.0);
+         light+=pow(max(revivalBridgeBodyLight[i].rgb,vec3(0.0)),vec3(2.2))*
+-               revivalBridgeBodyLight[i].a*facing*visibility;
++               min(revivalBridgeBodyLight[i].a,0.12)*facing;
+     }
+     return light;
+ }
+--- P39/shaders/lib/revival/skyFrame.glsl
++++ P40/shaders/lib/revival/skyFrame.glsl
+@@ -1,3 +1,4 @@
++uniform float sunAngle; // OptiFine celestial phase; independent of AR2 day length.
+ // Revival P12: consistent time and directions across the entire sky dome.
+ // Day/night intensity derives from worldTime ONLY; it must not change when
+ // camera pitch changes or AR2 tampers with the incoming sun vector.
+@@ -55,7 +56,7 @@
+ 
+ vec3 revivalSunEye(vec3 optiSun, vec3 activeShadowLight, vec3 upward,
+                    mat4 cameraView, mat4 shadowViewInverse, int clockTime) {
+-    bool night = (clockTime >= 12700 && clockTime <= 23250);
++    bool night = sunAngle > 0.5;
+     vec3 active = revivalShadowDirectionEye(cameraView, shadowViewInverse,
+                                             activeShadowLight);
+     // shadowLightPosition tracks the Moon at night, whereas sunPosition
+--- P39/shaders/world-1/composite1.fsh
++++ P40/shaders/world-1/composite1.fsh
+@@ -423,7 +423,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -642,9 +642,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -742,6 +742,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -789,13 +797,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1192,7 +1200,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world-1/composite1.vsh
++++ P40/shaders/world-1/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-1/composite2.vsh
++++ P40/shaders/world-1/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-2/composite1.fsh
++++ P40/shaders/world-2/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world-2/composite1.vsh
++++ P40/shaders/world-2/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-2/composite2.vsh
++++ P40/shaders/world-2/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-3/composite1.fsh
++++ P40/shaders/world-3/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world-3/composite1.vsh
++++ P40/shaders/world-3/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-3/composite2.vsh
++++ P40/shaders/world-3/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-4/composite1.fsh
++++ P40/shaders/world-4/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world-4/composite1.vsh
++++ P40/shaders/world-4/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-4/composite2.vsh
++++ P40/shaders/world-4/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-5/composite1.fsh
++++ P40/shaders/world-5/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world-5/composite1.vsh
++++ P40/shaders/world-5/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-5/composite2.vsh
++++ P40/shaders/world-5/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-6/composite1.fsh
++++ P40/shaders/world-6/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world-6/composite1.vsh
++++ P40/shaders/world-6/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-6/composite2.vsh
++++ P40/shaders/world-6/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-7/composite1.fsh
++++ P40/shaders/world-7/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world-7/composite1.vsh
++++ P40/shaders/world-7/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-7/composite2.vsh
++++ P40/shaders/world-7/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-8/composite1.fsh
++++ P40/shaders/world-8/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world-8/composite1.vsh
++++ P40/shaders/world-8/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world-8/composite2.vsh
++++ P40/shaders/world-8/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world0/composite1.fsh
++++ P40/shaders/world0/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world0/composite1.vsh
++++ P40/shaders/world0/composite1.vsh
+@@ -53,6 +53,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world0/composite2.vsh
++++ P40/shaders/world0/composite2.vsh
+@@ -24,6 +24,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world1/composite1.fsh
++++ P40/shaders/world1/composite1.fsh
+@@ -423,7 +423,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -642,9 +642,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -742,6 +742,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -789,13 +797,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1192,7 +1200,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world1/composite1.vsh
++++ P40/shaders/world1/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world1/composite2.vsh
++++ P40/shaders/world1/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world10/composite1.fsh
++++ P40/shaders/world10/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world10/composite1.vsh
++++ P40/shaders/world10/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world10/composite2.vsh
++++ P40/shaders/world10/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world11/composite1.fsh
++++ P40/shaders/world11/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world11/composite1.vsh
++++ P40/shaders/world11/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world11/composite2.vsh
++++ P40/shaders/world11/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world12/composite1.fsh
++++ P40/shaders/world12/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world12/composite1.vsh
++++ P40/shaders/world12/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world12/composite2.vsh
++++ P40/shaders/world12/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world13/composite1.fsh
++++ P40/shaders/world13/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world13/composite1.vsh
++++ P40/shaders/world13/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world13/composite2.vsh
++++ P40/shaders/world13/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world14/composite1.fsh
++++ P40/shaders/world14/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world14/composite1.vsh
++++ P40/shaders/world14/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world14/composite2.vsh
++++ P40/shaders/world14/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world15/composite1.fsh
++++ P40/shaders/world15/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world15/composite1.vsh
++++ P40/shaders/world15/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world15/composite2.vsh
++++ P40/shaders/world15/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world16/composite1.fsh
++++ P40/shaders/world16/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world16/composite1.vsh
++++ P40/shaders/world16/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world16/composite2.vsh
++++ P40/shaders/world16/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world17/composite1.fsh
++++ P40/shaders/world17/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world17/composite1.vsh
++++ P40/shaders/world17/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world17/composite2.vsh
++++ P40/shaders/world17/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world18/composite1.fsh
++++ P40/shaders/world18/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world18/composite1.vsh
++++ P40/shaders/world18/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world18/composite2.vsh
++++ P40/shaders/world18/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world19/composite1.fsh
++++ P40/shaders/world19/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world19/composite1.vsh
++++ P40/shaders/world19/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world19/composite2.vsh
++++ P40/shaders/world19/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world2/composite1.fsh
++++ P40/shaders/world2/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world2/composite1.vsh
++++ P40/shaders/world2/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world2/composite2.vsh
++++ P40/shaders/world2/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world20/composite1.fsh
++++ P40/shaders/world20/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world20/composite1.vsh
++++ P40/shaders/world20/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world20/composite2.vsh
++++ P40/shaders/world20/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world21/composite1.fsh
++++ P40/shaders/world21/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world21/composite1.vsh
++++ P40/shaders/world21/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world21/composite2.vsh
++++ P40/shaders/world21/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world22/composite1.fsh
++++ P40/shaders/world22/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world22/composite1.vsh
++++ P40/shaders/world22/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world22/composite2.vsh
++++ P40/shaders/world22/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world23/composite1.fsh
++++ P40/shaders/world23/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world23/composite1.vsh
++++ P40/shaders/world23/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world23/composite2.vsh
++++ P40/shaders/world23/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world24/composite1.fsh
++++ P40/shaders/world24/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world24/composite1.vsh
++++ P40/shaders/world24/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world24/composite2.vsh
++++ P40/shaders/world24/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world25/composite1.fsh
++++ P40/shaders/world25/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world25/composite1.vsh
++++ P40/shaders/world25/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world25/composite2.vsh
++++ P40/shaders/world25/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world26/composite1.fsh
++++ P40/shaders/world26/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world26/composite1.vsh
++++ P40/shaders/world26/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world26/composite2.vsh
++++ P40/shaders/world26/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world27/composite1.fsh
++++ P40/shaders/world27/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world27/composite1.vsh
++++ P40/shaders/world27/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world27/composite2.vsh
++++ P40/shaders/world27/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world28/composite1.fsh
++++ P40/shaders/world28/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world28/composite1.vsh
++++ P40/shaders/world28/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world28/composite2.vsh
++++ P40/shaders/world28/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world29/composite1.fsh
++++ P40/shaders/world29/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world29/composite1.vsh
++++ P40/shaders/world29/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world29/composite2.vsh
++++ P40/shaders/world29/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world3/composite1.fsh
++++ P40/shaders/world3/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world3/composite1.vsh
++++ P40/shaders/world3/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world3/composite2.vsh
++++ P40/shaders/world3/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world30/composite1.fsh
++++ P40/shaders/world30/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world30/composite1.vsh
++++ P40/shaders/world30/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world30/composite2.vsh
++++ P40/shaders/world30/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world31/composite1.fsh
++++ P40/shaders/world31/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world31/composite1.vsh
++++ P40/shaders/world31/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world31/composite2.vsh
++++ P40/shaders/world31/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world32/composite1.fsh
++++ P40/shaders/world32/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world32/composite1.vsh
++++ P40/shaders/world32/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world32/composite2.vsh
++++ P40/shaders/world32/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world4/composite1.fsh
++++ P40/shaders/world4/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world4/composite1.vsh
++++ P40/shaders/world4/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world4/composite2.vsh
++++ P40/shaders/world4/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world5/composite1.fsh
++++ P40/shaders/world5/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world5/composite1.vsh
++++ P40/shaders/world5/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world5/composite2.vsh
++++ P40/shaders/world5/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world6/composite1.fsh
++++ P40/shaders/world6/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world6/composite1.vsh
++++ P40/shaders/world6/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world6/composite2.vsh
++++ P40/shaders/world6/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world7/composite1.fsh
++++ P40/shaders/world7/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world7/composite1.vsh
++++ P40/shaders/world7/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world7/composite2.vsh
++++ P40/shaders/world7/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world8/composite1.fsh
++++ P40/shaders/world8/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world8/composite1.vsh
++++ P40/shaders/world8/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world8/composite2.vsh
++++ P40/shaders/world8/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world9/composite1.fsh
++++ P40/shaders/world9/composite1.fsh
+@@ -422,7 +422,7 @@
+ 	vec3 lightCol = mix(sunlight * lightAbsorption, moonlight, time[1].y) * max(dynamicCloudCoverage * 2.4 - 1.4, 0.0) * sunlightAmount;
+ 	vec3 sunlightDirect = lightCol * (shadows * diffuse) * (1.0 + (getSubSurfaceScattering() * translucent));
+ #ifdef REVIVAL_FORGE_BRIDGE
+-    if(revivalBridgeBodyCount>0)sunlightDirect=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
++    if(revivalBridgeBodyCount>0)sunlightDirect+=revivalBridgeBodyLighting(normal,lightVector,shadows,transpose(mat3(gbufferModelViewInverse)))*sunlightAmount;
+ #endif
+     #ifdef REVIVAL_CAVE_LIGHT_FIX
+         sunlightDirect *= revivalSkyVisibility;
+@@ -641,9 +641,9 @@
+     // Dense atmospheres: persistent lower cumulus at >=1.2 bar, and only
+     // extremely dense atmospheres develop a similarly thick upper deck.
+     if (revivalCloudLayer > 0.5)
+-        layerCover = max(layerCover, 0.82 * revivalBridgeDenseHighClouds());
++        layerCover = max(layerCover, revivalBridgeDenseHighClouds());
+     else
+-        layerCover = max(layerCover, 0.94 * revivalBridgeDenseLowClouds());
++        layerCover = max(layerCover, revivalBridgeDenseLowClouds());
+ #endif
+     if (layerCover < 0.045) return vec4(0.0);
+ #else
+@@ -741,6 +741,14 @@
+         float cloudTreshHold = pow12(1.0f - clamp(distance(wpos.y, height) / (distRatio / 2.0f), 0.0f, 1.0f));
+ #endif
+ 
++#ifdef REVIVAL_FORGE_BRIDGE
++        // Continuous pressure-driven stratus: coverage alone cannot fill holes
++        // in the noise field. Keep corrugation but put a floor under density.
++        float deck = revivalCloudLayer > 0.5 ? revivalBridgeDenseHighClouds() : revivalBridgeDenseLowClouds();
++        cloudAlpha = mix(cloudAlpha, max(cloudAlpha, 0.85), deck);
++        float vertical = clamp(abs(wpos.y-height)/max(distRatio*0.5,0.001),0.0,1.0);
++        cloudTreshHold = mix(cloudTreshHold, pow(1.0-vertical*vertical,2.0), deck);
++#endif
+ 		cloudAlpha *= cloudTreshHold;
+ 
+ 		float absorption = clamp((-(minHeight - wpos.y) / distRatio), 0.0f, 1.0f);
+@@ -788,13 +796,13 @@
+         thickness *= REVIVAL_CLOUD_UPPER_THICKNESS;
+         float upperCover = revivalUpperCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        upperCover = max(upperCover, 0.82 * revivalBridgeDenseHighClouds());
++        upperCover = max(upperCover, revivalBridgeDenseHighClouds());
+ #endif
+         if (upperCover < 0.045) return accum;
+     } else {
+         float lowerCover = revivalCloudiness;
+ #ifdef REVIVAL_FORGE_BRIDGE
+-        lowerCover = max(lowerCover, 0.94 * revivalBridgeDenseLowClouds());
++        lowerCover = max(lowerCover, revivalBridgeDenseLowClouds());
+ #endif
+         if (lowerCover < 0.045) return accum;
+     }
+@@ -1191,7 +1199,7 @@
+             // A self-rendered sun: do not rely on AR2's own sun texture.
+             vec3 revivalSkyRay = normalize(revivalSkyDirection);
+             float revivalSunFacing = clamp(dot(revivalSkyRay, sunVec), -1.0, 1.0);
+-            float revivalSunAbove = revivalSunDayFraction(worldTime);
++            float revivalSunAbove = smoothstep(-0.025, 0.005, dot(normalize(sunVec), normalize(upVec)));
+             // Keep the position consistent with sun-direction shadows, rather
+             // than an AR2 sky texture or independent time-of-day projection.
+             float revivalDisc = smoothstep(0.99965, 0.99988, revivalSunFacing);
+--- P39/shaders/world9/composite1.vsh
++++ P40/shaders/world9/composite1.vsh
+@@ -52,6 +52,7 @@
+ 		lightVector = moonVec;
+ 	}
+ 
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	
+--- P39/shaders/world9/composite2.vsh
++++ P40/shaders/world9/composite2.vsh
+@@ -23,6 +23,7 @@
+ 
+ void main()
+ {
++    lightVector = revivalShadowDirectionEye(gbufferModelView, shadowModelViewInverse, shadowLightPosition);
+ 	gl_Position = ftransform();
+ 	texcoord = gl_MultiTexCoord0;
+ 	

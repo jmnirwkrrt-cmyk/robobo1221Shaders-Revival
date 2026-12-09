@@ -1,0 +1,37 @@
+[
+  {
+    "file": "loader.jar",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.16.10/fabric-loader-0.16.10.jar",
+    "sha256": "23557a7d6da3db971a6f9620cb62e7b6e6d1509f5138ebb87529877d2400e568"
+  },
+  {
+    "file": "mixin.jar",
+    "url": "https://maven.fabricmc.net/net/fabricmc/sponge-mixin/0.15.4+mixin.0.8.7/sponge-mixin-0.15.4+mixin.0.8.7.jar",
+    "sha256": "4631f67da980ae2ac9e6e285a7df4680645e2f37a6a14acc775f97982162c2a2"
+  },
+  {
+    "file": "joml.jar",
+    "url": "https://libraries.minecraft.net/org/joml/joml/1.10.5/joml-1.10.5.jar",
+    "sha256": "cac9f22f83a7aa33eebda73c16ff5261e3cb4911b6bafcf4c79ea486099d0c9a"
+  },
+  {
+    "file": "lwjgl.jar",
+    "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1.jar",
+    "sha256": "cf83f90e32fb973ff5edfca4ef35f55ca51bb70a579b6a1f290744f552e8e484"
+  },
+  {
+    "file": "lwjgl-opengl.jar",
+    "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-opengl/3.3.1/lwjgl-opengl-3.3.1.jar",
+    "sha256": "e436d2144f3a36fff772fd64233316809b795f390defd4d55660fc686e7c2834"
+  },
+  {
+    "file": "iris.jar",
+    "url": "https://cdn.modrinth.com/data/YL57xq9U/versions/s5eFLITc/iris-1.7.6%2Bmc1.20.1.jar",
+    "sha256": "9eb15e563e0c9ae6eff15b7863f8432dd290cf9f724c7373e9b15b14aa829ed5"
+  },
+  {
+    "file": "ad-astra.jar",
+    "url": "https://cdn.modrinth.com/data/3ufwT9JF/versions/18wLDrwY/ad_astra-fabric-1.20.1-1.15.21.jar",
+    "sha256": "18bdbbb84666d08725258196f25f7618b6193be96debabedd0a13183bff28c5d"
+  }
+]

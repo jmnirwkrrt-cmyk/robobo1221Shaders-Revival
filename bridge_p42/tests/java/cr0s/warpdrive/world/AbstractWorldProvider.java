@@ -1,0 +1,1 @@
+package cr0s.warpdrive.world;public class AbstractWorldProvider {}

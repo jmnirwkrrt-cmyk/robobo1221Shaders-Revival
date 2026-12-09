@@ -4,7 +4,8 @@ import pathlib,re,hashlib,json
 import moderngl
 ctx=moderngl.create_standalone_context(backend='egl',require=210)
 from OpenGL import GL
-root=pathlib.Path(__file__).resolve().parents[2]/'p42/shaders'
+root=pathlib.Path(__file__).resolve().parents[1]/'p44/shaders'
+if not root.exists():root=pathlib.Path(__file__).resolve().parents[2]/'p44/shaders'
 def expand(p):
  s=p.read_text()
  def sub(m):

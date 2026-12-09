@@ -1,0 +1,21 @@
+net/irisshaders/iris/gl/sampler/SamplerHolder
+Iris 1.7.6 []
+Oculus 1.8.0 []
+net/irisshaders/iris/gl/uniform/UniformHolder
+Iris 1.7.6 []
+Oculus 1.8.0 []
+net/irisshaders/iris/uniforms/CommonUniforms
+Iris 1.7.6 [['addNonDynamicUniforms', '(Lnet/irisshaders/iris/gl/uniform/UniformHolder;Lnet/irisshaders/iris/shaderpack/IdMap;Lnet/irisshaders/iris/shaderpack/properties/PackDirectives;Lnet/irisshaders/iris/uniforms/FrameUpdateNotifier;)V']]
+Oculus 1.8.0 [['addNonDynamicUniforms', '(Lnet/irisshaders/iris/gl/uniform/UniformHolder;Lnet/irisshaders/iris/shaderpack/IdMap;Lnet/irisshaders/iris/shaderpack/properties/PackDirectives;Lnet/irisshaders/iris/uniforms/FrameUpdateNotifier;)V']]
+net/irisshaders/iris/gl/program/ProgramSamplers$Builder
+Iris 1.7.6 [['build', '()Lnet/irisshaders/iris/gl/program/ProgramSamplers;']]
+Oculus 1.8.0 [['build', '()Lnet/irisshaders/iris/gl/program/ProgramSamplers;']]
+net/irisshaders/iris/uniforms/CameraUniforms$CameraPositionTracker
+Iris 1.7.6 [['getCurrentCameraPosition', '()Lorg/joml/Vector3d;']]
+Oculus 1.8.0 [['getCurrentCameraPosition', '()Lorg/joml/Vector3d;']]
+net/irisshaders/iris/pipeline/programs/ExtendedShader
+Iris 1.7.6 [['method_34586', '()V']]
+Oculus 1.8.0 []
+net/irisshaders/iris/uniforms/FrameUpdateNotifier
+Iris 1.7.6 [['onNewFrame', '()V']]
+Oculus 1.8.0 [['onNewFrame', '()V']]

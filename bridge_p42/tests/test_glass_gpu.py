@@ -2,7 +2,8 @@ import os
 os.environ['PYOPENGL_PLATFORM']='egl'
 import moderngl,numpy as np,pathlib,json
 c=moderngl.create_standalone_context(backend='egl',require=210)
-root=pathlib.Path(__file__).resolve().parents[2]/'p42/shaders'
+root=pathlib.Path(__file__).resolve().parents[1]/'p44/shaders'
+if not root.exists():root=pathlib.Path(__file__).resolve().parents[2]/'p44/shaders'
 bridge=(root/'lib/revival/forgeBridge.glsl').read_text()
 bridge='#define REVIVAL_BRIDGE_RGB_MODE 1\n#define REVIVAL_AR2_NATIVE_SKY_CAPTURE 1\n#define REVIVAL_AR2_NATIVE_SKY_START 340.0\n#define REVIVAL_AR2_NATIVE_SKY_END 456.0\n#define REVIVAL_AR2_SKY_BLEND 1\n'+bridge
 vs='#version 120\nattribute vec2 pos;void main(){gl_Position=vec4(pos,0,1);}'

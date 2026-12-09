@@ -1,0 +1,10 @@
+PASS target net/irisshaders/iris/uniforms/CommonUniforms.addNonDynamicUniforms(Lnet/irisshaders/iris/gl/uniform/UniformHolder;Lnet/irisshaders/iris/shaderpack/IdMap;Lnet/irisshaders/iris/shaderpack/properties/PackDirectives;Lnet/irisshaders/iris/uniforms/FrameUpdateNotifier;)V
+PASS target net/irisshaders/iris/gl/program/ProgramSamplers$Builder.build()Lnet/irisshaders/iris/gl/program/ProgramSamplers;
+PASS target net/irisshaders/iris/uniforms/CameraUniforms$CameraPositionTracker.getCurrentCameraPosition()Lorg/joml/Vector3d;
+PASS target net/irisshaders/iris/pipeline/programs/ExtendedShader.method_34586()V
+PASS target earth/terrarium/adastra/client/dimension/ModSkyRenderer.render(Lnet/minecraft/class_638;FLnet/minecraft/class_4587;Lnet/minecraft/class_4184;Lorg/joml/Matrix4f;ZLjava/lang/Runnable;)V
+PASS target earth/terrarium/adastra/api/planets/Planet.isSpace()Z
+PASS target earth/terrarium/adastra/api/planets/Planet.oxygen()Z
+PASS target earth/terrarium/adastra/api/planets/Planet.gravity()F
+PASS target earth/terrarium/adastra/api/planets/Planet.temperature()S
+PASS bridge bytecode methods=95; target checks are not a Mixin runtime or Minecraft playtest

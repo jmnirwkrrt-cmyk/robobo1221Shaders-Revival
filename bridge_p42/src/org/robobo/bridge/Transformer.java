@@ -10,11 +10,21 @@ public final class Transformer implements IClassTransformer, Opcodes {
   boolean of=tn.equals("net.optifine.shaders.Shaders")||tn.equals("shadersmod.client.Shaders");
   boolean ar=tn.startsWith("zmaster587.advancedRocketry.client.render.planet.Render");
   boolean oft=tn.equals("optifine.OptiFineClassTransformer");
-  if(!of&&!ar&&!oft)return bytes;
+  boolean updates=tn.equals("net.minecraft.world.World")||tn.equals("net.minecraft.client.multiplayer.WorldClient");
+  boolean foreign=SpaceCompat.renderer(tn);
+  if(!of&&!ar&&!oft&&!foreign&&!updates)return bytes;
   try {
    ClassNode c=new ClassNode();new ClassReader(bytes).accept(c,0);int count=0;
    for(Object o:c.methods)for(AbstractInsnNode a:((MethodNode)o).instructions.toArray())if(a instanceof MethodInsnNode && ((MethodInsnNode)a).owner.equals(H))return bytes;
    for(Object method:c.methods){ MethodNode m=(MethodNode)method;
+    if(updates && (m.name.equals("notifyBlockUpdate")||m.name.equals("func_184138_a")) && m.desc.endsWith("I)V")){
+     for(AbstractInsnNode exit:m.instructions.toArray())if(exit.getOpcode()==RETURN){InsnList l=new InsnList();l.add(new VarInsnNode(ALOAD,0));l.add(new VarInsnNode(ALOAD,1));l.add(new MethodInsnNode(INVOKESTATIC,H,"blockChanged","(Ljava/lang/Object;Ljava/lang/Object;)V",false));m.instructions.insertBefore(exit,l);count++;}
+    }
+    if(foreign && m.name.equals("render") && m.desc.startsWith("(F")){
+     m.instructions.insert(new MethodInsnNode(INVOKESTATIC,H,"beginForeignSky","()V",false));
+     for(AbstractInsnNode exit:m.instructions.toArray())if(exit.getOpcode()==RETURN)m.instructions.insertBefore(exit,new MethodInsnNode(INVOKESTATIC,H,"endARSky","()V",false));
+     count+=2;
+    }
     if(of&&m.name.equals("setCameraShadow"))for(AbstractInsnNode a:m.instructions.toArray())if(a instanceof MethodInsnNode){
      MethodInsnNode call=(MethodInsnNode)a;
      if(call.getOpcode()==INVOKEVIRTUAL && call.desc.equals("(F)F") && (call.name.equals("c")||call.name.equals("getCelestialAngle")||call.name.equals("func_72826_c"))){
